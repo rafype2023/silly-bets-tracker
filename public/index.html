@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Silly Bets (Mobile)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; }
+  </style>
+</head>
+<body class="bg-gray-50">
+  <div class="max-w-md mx-auto min-h-screen flex flex-col">
+    <header class="p-4 bg-white shadow sticky top-0 z-10">
+      <h1 class="text-xl font-extrabold">🎲 Silly Bets</h1>
+      <p class="text-sm text-gray-500">Créditos: <span id="credits">—</span></p>
+    </header>
+
+    <main class="flex-1 p-4 space-y-4">
+      <!-- Login -->
+      <section id="loginSection" class="space-y-2">
+        <h2 class="font-semibold">Inicia sesión</h2>
+        <input id="username" class="w-full border p-3 rounded-xl" placeholder="usuario" />
+        <input id="password" type="password" class="w-full border p-3 rounded-xl" placeholder="contraseña" />
+        <button id="loginBtn" class="w-full bg-black text-white p-3 rounded-2xl">Entrar</button>
+        <p class="text-xs text-gray-500">* Las cuentas las crea el admin.</p>
+      </section>
+
+      <!-- App -->
+      <section id="appSection" class="hidden space-y-4">
+        <div class="flex items-center justify-between gap-2">
+          <button id="logoutBtn" class="text-sm underline">Salir</button>
+          <button id="refreshBtn" class="text-sm underline">Refrescar</button>
+        </div>
+
+        <div id="adminPanel" class="hidden border rounded-2xl p-3 bg-white">
+          <h3 class="font-semibold mb-2">Admin</h3>
+          <div class="grid grid-cols-2 gap-2">
+            <input id="newUserName" class="border p-2 rounded-xl" placeholder="usuario" />
+            <input id="newUserPass" class="border p-2 rounded-xl" placeholder="contraseña" />
+          </div>
+          <button id="createUserBtn" class="mt-2 w-full bg-indigo-600 text-white p-2 rounded-xl">Crear usuario</button>
+        </div>
+
+        <div class="border rounded-2xl p-3 bg-white">
+          <h3 class="font-semibold mb-2">Crear apuesta</h3>
+          <input id="betTitle" class="border p-2 rounded-xl w-full mb-2" placeholder="Título" />
+          <textarea id="betDesc" class="border p-2 rounded-xl w-full mb-2" placeholder="Descripción (opcional)"></textarea>
+          <div class="grid grid-cols-2 gap-2 mb-2">
+            <input id="out1" class="border p-2 rounded-xl" placeholder="Opción A" />
+            <input id="out2" class="border p-2 rounded-xl" placeholder="Opción B" />
+          </div>
+          <button id="createBetBtn" class="w-full bg-emerald-600 text-white p-2 rounded-xl">Crear</button>
+        </div>
+
+        <div class="space-y-2">
+          <h3 class="font-semibold">Apuestas</h3>
+          <div id="bets"></div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="p-4 text-center text-xs text-gray-400">Hecho para el corillo 🫶</footer>
+  </div>
+<script>
+(function(){
+  const state = { user: null, bets: [] };
+  const api = (path, opts={}) => fetch(path, Object.assign({ credentials: 'include', headers: { 'Content-Type':'application/json' }}, opts));
+
+  async function me(){
+    try{
+      const res = await api('/me');
+      const data = await res.json();
+      state.user = data.user;
+      updateUI();
+      if (state.user) loadBets();
+    }catch(e){ console.error('me()', e); alert('Error cargando sesión'); }
+  }
+
+  function updateUI(){
+    const loginSection = document.getElementById('loginSection');
+    const appSection = document.getElementById('appSection');
+    const credits = document.getElementById('credits');
+    const adminPanel = document.getElementById('adminPanel');
+    if (state.user){
+      loginSection.classList.add('hidden');
+      appSection.classList.remove('hidden');
+      credits.textContent = Number(state.user.credits ?? 0).toFixed(2);
+      adminPanel.classList.toggle('hidden', state.user.role !== 'admin');
+    } else {
+      loginSection.classList.remove('hidden');
+      appSection.classList.add('hidden');
+      credits.textContent = '—';
+    }
+  }
+
+  async function login(){
+    try{
+      const username = document.getElementById('username').value.trim();
+      const password = document.getElementById('password').value;
+      const res = await api('/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) });
+      const data = await res.json();
+      if (!res.ok){ alert(data.error || 'Error'); return; }
+      state.user = data.user;
+      document.getElementById('password').value='';
+      updateUI();
+      loadBets();
+    }catch(e){ console.error('login()', e); alert('Error en login'); }
+  }
+
+  async function logout(){
+    try{
+      await api('/auth/logout', { method: 'POST' });
+      state.user = null; state.bets = [];
+      updateUI();
+      renderBets();
+    }catch(e){ console.error('logout()', e); alert('Error al salir'); }
+  }
+
+  async function createUser(){
+    try{
+      const username = document.getElementById('newUserName').value.trim();
+      const password = document.getElementById('newUserPass').value;
+      if (!username || !password) return alert('Usuario y contraseña requeridos');
+      const res = await api('/admin/create-user', { method: 'POST', body: JSON.stringify({ username, password }) });
+      const data = await res.json();
+      if (!res.ok){ alert(data.error || 'Error'); return; }
+      alert('Usuario creado: ' + data.user.username);
+      document.getElementById('newUserName').value=''; document.getElementById('newUserPass').value='';
+    }catch(e){ console.error('createUser()', e); alert('Error creando usuario'); }
+  }
+
+  async function createBet(){
+    try{
+      const title = document.getElementById('betTitle').value.trim();
+      const description = document.getElementById('betDesc').value.trim();
+      const out1 = document.getElementById('out1').value.trim();
+      const out2 = document.getElementById('out2').value.trim();
+      if (!title || !out1 || !out2) return alert('Completa título y dos opciones');
+      const res = await api('/bets', { method: 'POST', body: JSON.stringify({ title, description, outcomes: [{label:out1},{label:out2}] }) });
+      const data = await res.json();
+      if (!res.ok){ alert(data.error || 'Error'); return; }
+      document.getElementById('betTitle').value='';
+      document.getElementById('betDesc').value='';
+      document.getElementById('out1').value='';
+      document.getElementById('out2').value='';
+      await loadBets();
+    }catch(e){ console.error('createBet()', e); alert('Error creando apuesta'); }
+  }
+
+  async function loadBets(){
+    try{
+      const res = await api('/bets');
+      const data = await res.json();
+      state.bets = data.bets || [];
+      renderBets();
+    }catch(e){ console.error('loadBets()', e); alert('Error cargando apuestas'); }
+  }
+
+  async function wager(betId, outcomeKey){
+    const amount = parseFloat(prompt('¿Cuántos créditos?'));
+    if (!amount || amount <= 0) return;
+    try{
+      const res = await api(`/bets/${betId}/wagers`, { method: 'POST', body: JSON.stringify({ amount, outcomeKey }) });
+      const data = await res.json();
+      if (!res.ok){ alert(data.error || 'Error'); return; }
+      await me(); // refresh credits
+      await loadBets();
+    }catch(e){ console.error('wager()', e); alert('Error al apostar'); }
+  }
+
+  async function settle(betId){
+    const winningOutcomeKey = prompt('Outcome key ganador (mira la tarjeta)');
+    if (!winningOutcomeKey) return;
+    try{
+      const res = await api(`/bets/${betId}/settle`, { method: 'POST', body: JSON.stringify({ winningOutcomeKey }) });
+      const data = await res.json();
+      if (!res.ok){ alert(data.error || 'Error'); return; }
+      await me();
+      await loadBets();
+    }catch(e){ console.error('settle()', e); alert('Error al asentar'); }
+  }
+
+  function renderBets(){
+    const container = document.getElementById('bets');
+    container.innerHTML = '';
+    (state.bets || []).forEach(bet=>{
+      const card = document.createElement('div');
+      card.className = 'bg-white rounded-2xl p-3 shadow-sm space-y-2';
+      const outs = (bet.outcomes || []).map(o => (
+        '<button class="border p-2 rounded-xl" onclick="window.__wager(\''+bet._id+'\', \''+o.key+'\')">'+
+          (o.label || o.key) + '<br/><span class="text-[10px] text-gray-400">('+(o.key||'')+')</span>' +
+        '</button>'
+      )).join(' ');
+      const adminBtns = (state.user && state.user.role === 'admin' && bet.status === 'open')
+        ? '<button class="ml-2 text-xs underline" onclick="window.__settle(\''+bet._id+'\')">Asentar</button>'
+        : '';
+      const status = bet.status === 'settled' ? ('✅ Ganó: ' + bet.settledOutcomeKey) : '🟢 Abierta';
+      card.innerHTML =
+        '<div class="flex items-start justify-between">'+
+          '<div>'+
+            '<div class="font-semibold">'+(bet.title||'')+'</div>'+
+            '<div class="text-xs text-gray-500">'+status+'</div>'+
+          '</div>'+ adminBtns +
+        '</div>'+
+        '<div class="text-sm text-gray-600">'+(bet.description||'')+'</div>'+
+        '<div class="flex gap-2">'+outs+'</div>';
+      container.appendChild(card);
+    });
+  }
+
+  // Exponer funciones usadas por onclick en HTML generado
+  window.__wager = wager;
+  window.__settle = settle;
+
+  // Bind de eventos UI
+  window.addEventListener('DOMContentLoaded', ()=>{
+    document.getElementById('loginBtn').addEventListener('click', login);
+    document.getElementById('logoutBtn').addEventListener('click', logout);
+    document.getElementById('refreshBtn').addEventListener('click', ()=>{ me(); loadBets(); });
+    const cu = document.getElementById('createUserBtn'); if (cu) cu.addEventListener('click', createUser);
+    document.getElementById('createBetBtn').addEventListener('click', createBet);
+    me();
+  });
+})();
+</script>
+
+</body>
+</html>
